@@ -546,13 +546,19 @@ class OpenJobAgentGUI:
 
     def _run_process(self):
         creation_flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-        python_exe = "python" if getattr(sys, "frozen", False) else sys.executable.replace("pythonw.exe", "python.exe")
         env = os.environ.copy()
         env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUNBUFFERED"] = "1"
+        if getattr(sys, "frozen", False):
+            cmd = [sys.executable, "--run-bot"]
+        else:
+            python_exe = sys.executable.replace("pythonw.exe", "python.exe")
+            cmd = [python_exe, "-u", SCRIPT_PATH]
 
         try:
             self.process = subprocess.Popen(
-                [python_exe, "-u", SCRIPT_PATH],
+                cmd,
+
                 cwd=BASE_DIR,
                 env=env,
                 stdout=subprocess.PIPE,
@@ -605,6 +611,10 @@ class OpenJobAgentGUI:
 
 
 if __name__ == "__main__":
+    if "--run-bot" in sys.argv:
+        import job_agent
+        job_agent.main()
+        sys.exit(0)
     root = tk.Tk()
     app = OpenJobAgentGUI(root)
     root.mainloop()
