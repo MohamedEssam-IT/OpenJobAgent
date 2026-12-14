@@ -7,7 +7,7 @@ An open-source, multi-AI, multi-SMTP desktop assistant that monitors LinkedIn po
 - **Universal SMTP:** Built-in presets for Gmail, Outlook/M365, Yahoo, Zoho, and Custom SMTP servers.
 - **Strict Anti-Hallucination Filtering:** Rejects mismatched roles, locations, and seniorities based on your configurable match threshold.
 - **Duplicate & Quota Protection:** Saves hashes of analyzed posts (`seen_posts.csv`) and sent applications (`sent_emails.csv`) to prevent duplicate emails and save API quota.
-- **Modern Desktop GUI:** Configure everything visuallyâ€”no code editing required.
+- **Modern Desktop GUI:** Configure everything visually - code editing required.
 
 ## Quick Start
 
@@ -17,3 +17,4 @@ cd OpenJobAgent
 pip install -r requirements.txt
 playwright install chromium
 python gui_agent.py
+
