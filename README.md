@@ -18,3 +18,4 @@ pip install -r requirements.txt
 playwright install chromium
 python gui_agent.py
 
+<img width="1534" height="741" alt="image" src="https://github.com/user-attachments/assets/2ad64480-f61e-4689-842a-f269b0e5a275" />
