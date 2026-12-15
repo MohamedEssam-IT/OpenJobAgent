@@ -15,3 +15,5 @@ dist/
 *.spec
 .venv/
 venv/
+
+.venv/
