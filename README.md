@@ -16,6 +16,7 @@ An open-source, multi-AI, multi-SMTP desktop assistant that monitors LinkedIn po
    - **Next runs:** Opens the GUI immediately.
 3. Configure your **AI Provider & API Key**, **SMTP Email**, **Targets & Filters**, and **Profile & Signature**, then click **Save**.
 4. Keep **`TEST_MODE`** enabled on your first run to verify matches before sending live emails.
+5. *(Optional)* Open the **Auto-Schedule** tab to schedule daily or hourly silent background runs via Windows Task Scheduler.
 
 ## Screenshot
 <img width="1534" height="741" alt="OpenJobAgent Interface" src="https://github.com/user-attachments/assets/2ad64480-f61e-4689-842a-f269b0e5a275" />
@@ -23,6 +24,7 @@ An open-source, multi-AI, multi-SMTP desktop assistant that monitors LinkedIn po
 ## Features
 - **Multi-AI Support:** Works with Google Gemini, OpenAI, Groq, DeepSeek, OpenRouter, **Ollama (100% free & local)**, or any OpenAI-compatible API.
 - **Universal SMTP:** Built-in presets for Gmail, Outlook/M365, Yahoo, Zoho, and Custom SMTP servers.
+- **Built-in Auto-Schedule (Windows):** Schedule daily or hourly silent background runs directly from the GUI using Windows Task Scheduler (`pythonw.exe`).
 - **Strict Anti-Hallucination Filtering:** Rejects mismatched roles, locations, and seniorities based on your configurable match threshold.
 - **Duplicate & Quota Protection:** Saves hashes of analyzed posts (`seen_posts.csv`) and sent applications (`sent_emails.csv`) to prevent duplicate emails and save API quota.
 - **Modern Desktop GUI:** Configure everything visually — no code editing required.
