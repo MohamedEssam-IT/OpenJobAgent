@@ -1,6 +1,7 @@
 import csv
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -15,13 +16,14 @@ CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 SENT_CSV = os.path.join(BASE_DIR, "sent_emails.csv")
 SEEN_CSV = os.path.join(BASE_DIR, "seen_posts.csv")
 LOG_FILE = os.path.join(BASE_DIR, "agent_log.txt")
+TASK_NAME = "OpenJobAgent_Auto"
 
 AI_PRESETS = {
-    "Google Gemini": ("[https://generativelanguage.googleapis.com/v1beta](https://generativelanguage.googleapis.com/v1beta)", "gemini-2.5-flash"),
-    "OpenAI": ("[https://api.openai.com/v1](https://api.openai.com/v1)", "gpt-4o-mini"),
-    "Groq (Free Tier)": ("[https://api.groq.com/openai/v1](https://api.groq.com/openai/v1)", "llama-3.3-70b-versatile"),
-    "DeepSeek": ("[https://api.deepseek.com/v1](https://api.deepseek.com/v1)", "deepseek-chat"),
-    "OpenRouter": ("[https://openrouter.ai/api/v1](https://openrouter.ai/api/v1)", "meta-llama/llama-3.3-70b-instruct:free"),
+    "Google Gemini": ("https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash"),
+    "OpenAI": ("https://api.openai.com/v1", "gpt-4o-mini"),
+    "Groq (Free Tier)": ("https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"),
+    "DeepSeek": ("https://api.deepseek.com/v1", "deepseek-chat"),
+    "OpenRouter": ("https://openrouter.ai/api/v1", "meta-llama/llama-3.3-70b-instruct:free"),
     "Ollama (Local / Free)": ("http://localhost:11434/v1", "llama3.2"),
     "Custom OpenAI-Compatible": ("", ""),
 }
@@ -36,7 +38,7 @@ SMTP_PRESETS = {
 
 DEFAULT_CONFIG = {
     "AI_PROVIDER": "Google Gemini",
-    "AI_BASE_URL": "[https://generativelanguage.googleapis.com/v1beta](https://generativelanguage.googleapis.com/v1beta)",
+    "AI_BASE_URL": "https://generativelanguage.googleapis.com/v1beta",
     "AI_MODEL": "gemini-2.5-flash",
     "AI_API_KEY": "",
     "AI_REQUEST_DELAY": 5,
@@ -58,7 +60,10 @@ DEFAULT_CONFIG = {
     "EXCLUDED_ROLES": "Senior Manager, Director, VP, Intern",
     "MIN_MATCH_SCORE": 75,
     "MY_PROFILE": "Paste your skills, experience level, certifications, and target roles here.",
-    "EMAIL_SIGNATURE": "Best regards,\nYour Name\nYour Title\nPhone: +000 000 0000\nLinkedIn: [https://linkedin.com/in/your-profile](https://linkedin.com/in/your-profile)",
+    "EMAIL_SIGNATURE": "Best regards,\nYour Name\nYour Title\nPhone: +000 000 0000\nLinkedIn: https://linkedin.com/in/your-profile",
+    "SCHEDULE_TYPE": "Daily",
+    "SCHEDULE_TIME": "09:00",
+    "SCHEDULE_HOURS": 6,
 }
 
 
@@ -79,6 +84,7 @@ class OpenJobAgentGUI:
         self._setup_styles()
         self._build_ui()
         self.refresh_stats()
+        self.refresh_schedule_status()
         self.load_recent_log()
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
 
@@ -116,7 +122,8 @@ class OpenJobAgentGUI:
             max_emails = int(self.max_emails_entry.get().strip())
             ai_delay = int(self.ai_delay_entry.get().strip())
             min_score = int(self.min_score_entry.get().strip())
-            if max_emails < 1 or ai_delay < 0 or not (0 <= min_score <= 100):
+            sched_hours = int(self.sched_hours_combo.get().strip())
+            if max_emails < 1 or ai_delay < 0 or not (0 <= min_score <= 100) or not (1 <= sched_hours <= 23):
                 raise ValueError
         except ValueError:
             messagebox.showerror("Invalid Numbers", "Check SMTP Port, Delay, Max Emails, and Match Score (0-100).")
@@ -151,6 +158,9 @@ class OpenJobAgentGUI:
             "MIN_MATCH_SCORE": min_score,
             "MY_PROFILE": self.profile_text.get("1.0", tk.END).strip(),
             "EMAIL_SIGNATURE": self.signature_text.get("1.0", tk.END).strip(),
+            "SCHEDULE_TYPE": self.sched_type_combo.get().strip(),
+            "SCHEDULE_TIME": self.sched_time_entry.get().strip() or "09:00",
+            "SCHEDULE_HOURS": sched_hours,
         }
 
         with open(CONFIG_PATH, "w", encoding="utf-8") as f:
@@ -188,16 +198,19 @@ class OpenJobAgentGUI:
         self.tab_providers = tk.Frame(self.notebook, bg="#121212")
         self.tab_targets = tk.Frame(self.notebook, bg="#121212")
         self.tab_profile = tk.Frame(self.notebook, bg="#121212")
+        self.tab_schedule = tk.Frame(self.notebook, bg="#121212")
 
         self.notebook.add(self.tab_dashboard, text="  Dashboard  ")
         self.notebook.add(self.tab_providers, text="  AI & Email (SMTP)  ")
         self.notebook.add(self.tab_targets, text="  Targets & Filters  ")
         self.notebook.add(self.tab_profile, text="  Profile & Signature  ")
+        self.notebook.add(self.tab_schedule, text="  Auto-Schedule  ")
 
         self._build_dashboard_tab()
         self._build_providers_tab()
         self._build_targets_tab()
         self._build_profile_tab()
+        self._build_schedule_tab()
 
     # ---------------- TAB 1: DASHBOARD ----------------
     def _build_dashboard_tab(self):
@@ -444,6 +457,238 @@ class OpenJobAgentGUI:
             relief="flat", padx=18, pady=7, cursor="hand2",
         ).pack(anchor="e")
 
+    # ---------------- TAB 5: AUTO-SCHEDULE (WINDOWS TASK SCHEDULER) ----------------
+    def _build_schedule_tab(self):
+        container = tk.Frame(self.tab_schedule, bg="#121212", pady=12)
+        container.pack(fill="both", expand=True)
+
+        # Status card
+        status_card = tk.Frame(container, bg="#1E1E1E", padx=18, pady=14)
+        status_card.pack(fill="x", pady=(0, 12))
+
+        top_row = tk.Frame(status_card, bg="#1E1E1E")
+        top_row.pack(fill="x")
+
+        tk.Label(
+            top_row, text="⏰ Windows Task Scheduler (Background Auto-Run)",
+            font=("Segoe UI", 12, "bold"), fg="#90CAF9", bg="#1E1E1E",
+        ).pack(side="left")
+
+        self.sched_status_label = tk.Label(
+            top_row, text="● Checking...",
+            font=("Segoe UI", 10, "bold"), fg="#9E9E9E", bg="#1E1E1E",
+        )
+        self.sched_status_label.pack(side="right")
+
+        self.sched_details_label = tk.Label(
+            status_card, text="Task Name: OpenJobAgent_Auto",
+            font=("Segoe UI", 9), fg="#BDBDBD", bg="#1E1E1E", justify="left", anchor="w",
+        )
+        self.sched_details_label.pack(fill="x", pady=(8, 0))
+
+        # Configuration card
+        cfg_card = tk.Frame(container, bg="#1E1E1E", padx=18, pady=16)
+        cfg_card.pack(fill="x", pady=(0, 12))
+
+        tk.Label(
+            cfg_card, text="Schedule Settings",
+            font=("Segoe UI", 11, "bold"), fg="#FFFFFF", bg="#1E1E1E",
+        ).pack(anchor="w", pady=(0, 10))
+
+        row = tk.Frame(cfg_card, bg="#1E1E1E")
+        row.pack(fill="x", pady=(0, 12))
+
+        # Frequency
+        f_box = tk.Frame(row, bg="#1E1E1E")
+        f_box.pack(side="left", expand=True, fill="x", padx=(0, 10))
+        tk.Label(f_box, text="Run Frequency:", font=("Segoe UI", 9, "bold"), fg="#E0E0E0", bg="#1E1E1E").pack(anchor="w")
+        self.sched_type_combo = ttk.Combobox(f_box, values=["Daily", "Every N Hours"], state="readonly")
+        self.sched_type_combo.set(self.config.get("SCHEDULE_TYPE", "Daily"))
+        self.sched_type_combo.bind("<<ComboboxSelected>>", self._on_sched_type_change)
+        self.sched_type_combo.pack(fill="x", pady=(4, 0), ipady=2)
+
+        # Start Time
+        t_box = tk.Frame(row, bg="#1E1E1E")
+        t_box.pack(side="left", expand=True, fill="x", padx=(0, 10))
+        tk.Label(t_box, text="Start Time (24h HH:MM):", font=("Segoe UI", 9, "bold"), fg="#E0E0E0", bg="#1E1E1E").pack(anchor="w")
+        self.sched_time_entry = tk.Entry(t_box, bg="#2C2C2C", fg="#FFFFFF", insertbackground="white", relief="flat", font=("Segoe UI", 10))
+        self.sched_time_entry.insert(0, str(self.config.get("SCHEDULE_TIME", "09:00")))
+        self.sched_time_entry.pack(fill="x", pady=(4, 0), ipady=4)
+
+        # Interval hours
+        h_box = tk.Frame(row, bg="#1E1E1E")
+        h_box.pack(side="left", expand=True, fill="x")
+        tk.Label(h_box, text="Repeat Every (Hours):", font=("Segoe UI", 9, "bold"), fg="#E0E0E0", bg="#1E1E1E").pack(anchor="w")
+        self.sched_hours_combo = ttk.Combobox(h_box, values=["2", "3", "4", "6", "8", "12"], state="readonly")
+        self.sched_hours_combo.set(str(self.config.get("SCHEDULE_HOURS", 6)))
+        self.sched_hours_combo.pack(fill="x", pady=(4, 0), ipady=2)
+
+        self._on_sched_type_change()
+
+        # Buttons
+        btn_row = tk.Frame(cfg_card, bg="#1E1E1E")
+        btn_row.pack(fill="x", pady=(6, 0))
+
+        self.sched_enable_btn = tk.Button(
+            btn_row, text="✅ Enable / Update Schedule", command=self.enable_schedule,
+            bg="#2E7D32", fg="white", font=("Segoe UI", 10, "bold"),
+            relief="flat", padx=16, pady=7, cursor="hand2",
+        )
+        self.sched_enable_btn.pack(side="left", padx=(0, 10))
+
+        self.sched_disable_btn = tk.Button(
+            btn_row, text="🗑 Disable / Remove Schedule", command=self.disable_schedule,
+            bg="#C62828", fg="white", font=("Segoe UI", 10, "bold"),
+            relief="flat", padx=16, pady=7, cursor="hand2",
+        )
+        self.sched_disable_btn.pack(side="left", padx=(0, 10))
+
+        tk.Button(
+            btn_row, text="🔄 Refresh Status", command=self.refresh_schedule_status,
+            bg="#333333", fg="white", font=("Segoe UI", 9),
+            relief="flat", padx=12, pady=7, cursor="hand2",
+        ).pack(side="right")
+
+        # Tips card
+        tips_card = tk.Frame(container, bg="#1A1A1A", padx=18, pady=14)
+        tips_card.pack(fill="x")
+
+        tk.Label(
+            tips_card, text="💡 Tips for Reliable Background Runs",
+            font=("Segoe UI", 10, "bold"), fg="#A5D6A7", bg="#1A1A1A",
+        ).pack(anchor="w", pady=(0, 6))
+
+        tips_text = (
+            "1. Run the bot manually at least ONCE first (with HEADLESS_MODE unchecked) so you can log in to LinkedIn.\n"
+            "2. Enable HEADLESS_MODE in the Dashboard so scheduled runs execute silently in the background.\n"
+            "3. Scheduled runs use pythonw.exe (no black console window) and respect your saved config.json settings.\n"
+            "4. Keep your PC awake at the scheduled time, or open Windows Task Scheduler to enable 'Run as soon as possible after a scheduled start is missed'."
+        )
+        tk.Label(
+            tips_card, text=tips_text,
+            font=("Segoe UI", 9), fg="#BDBDBD", bg="#1A1A1A", justify="left", anchor="w",
+        ).pack(fill="x")
+
+    def _on_sched_type_change(self, _event=None):
+        if self.sched_type_combo.get() == "Daily":
+            self.sched_hours_combo.config(state="disabled")
+        else:
+            self.sched_hours_combo.config(state="readonly")
+
+    def _get_silent_python_exe(self):
+        venv_pythonw = os.path.join(BASE_DIR, ".venv", "Scripts", "pythonw.exe")
+        if os.path.exists(venv_pythonw):
+            return venv_pythonw
+        current_pythonw = sys.executable.replace("python.exe", "pythonw.exe")
+        if os.path.exists(current_pythonw):
+            return current_pythonw
+        return sys.executable
+
+    def refresh_schedule_status(self):
+        if os.name != "nt":
+            self.sched_status_label.config(text="● Windows Only", fg="#FFB74D")
+            self.sched_details_label.config(text="Automatic scheduling via Task Scheduler is only available on Windows.")
+            self.sched_enable_btn.config(state="disabled")
+            self.sched_disable_btn.config(state="disabled")
+            return
+
+        try:
+            res = subprocess.run(
+                ["schtasks", "/query", "/tn", TASK_NAME, "/fo", "LIST"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            if res.returncode == 0:
+                next_run = "Unknown"
+                status = "Ready"
+                for line in res.stdout.splitlines():
+                    low = line.lower()
+                    if "next run time" in low and ":" in line:
+                        next_run = line.split(":", 1)[1].strip()
+                    elif low.startswith("status") and ":" in line:
+                        status = line.split(":", 1)[1].strip()
+                self.sched_status_label.config(text="● Scheduled (Active)", fg="#4CAF50")
+                self.sched_details_label.config(
+                    text=f"Task Name: {TASK_NAME}  |  Status: {status}  |  Next Run: {next_run}"
+                )
+            else:
+                self.sched_status_label.config(text="● Not Scheduled", fg="#9E9E9E")
+                self.sched_details_label.config(
+                    text=f"Task '{TASK_NAME}' is not currently scheduled. Configure a time below and click Enable."
+                )
+        except Exception as e:
+            self.sched_status_label.config(text="● Error Checking", fg="#EF5350")
+            self.sched_details_label.config(text=f"Could not query Task Scheduler: {e}")
+
+    def enable_schedule(self):
+        if os.name != "nt":
+            messagebox.showinfo("Windows Only", "Task Scheduler is only supported on Windows.")
+            return
+
+        run_time = self.sched_time_entry.get().strip()
+        if not re.match(r"^(?:[01]\d|2[0-3]):[0-5]\d$", run_time):
+            messagebox.showerror("Invalid Time", "Enter a valid 24-hour time in HH:MM format (e.g. 09:00 or 14:30).")
+            return
+
+        if not self.headless_var.get():
+            enable_hl = messagebox.askyesno(
+                "Enable Headless Mode?",
+                "HEADLESS_MODE is currently OFF. For background scheduled runs, HEADLESS_MODE is recommended.\n\n"
+                "Enable HEADLESS_MODE automatically now? (Make sure you already logged into LinkedIn once.)",
+            )
+            if enable_hl:
+                self.headless_var.set(True)
+
+        if not self.save_all_config(show_popup=False):
+            return
+
+        if getattr(sys, "frozen", False):
+            task_cmd = f'"{sys.executable}" --run-bot'
+        else:
+            py_exe = self._get_silent_python_exe()
+            task_cmd = f'"{py_exe}" "{SCRIPT_PATH}"'
+
+        sched_type = self.sched_type_combo.get()
+        if sched_type == "Daily":
+            cmd = ["schtasks", "/create", "/tn", TASK_NAME, "/tr", task_cmd, "/sc", "DAILY", "/st", run_time, "/f"]
+        else:
+            hours = self.sched_hours_combo.get().strip()
+            cmd = ["schtasks", "/create", "/tn", TASK_NAME, "/tr", task_cmd, "/sc", "HOURLY", "/mo", hours, "/st", run_time, "/f"]
+
+        try:
+            res = subprocess.run(
+                cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            if res.returncode == 0:
+                self.append_log(f"[SCHEDULE] Enabled '{TASK_NAME}' ({sched_type} starting at {run_time}).\n")
+                self.refresh_schedule_status()
+                messagebox.showinfo("Schedule Enabled", f"Task '{TASK_NAME}' has been scheduled successfully!")
+            else:
+                err = (res.stderr or res.stdout).strip()
+                messagebox.showerror("Schedule Failed", f"Windows Task Scheduler returned an error:\n\n{err}")
+        except Exception as e:
+            messagebox.showerror("Schedule Error", str(e))
+
+    def disable_schedule(self):
+        if os.name != "nt":
+            return
+        try:
+            res = subprocess.run(
+                ["schtasks", "/delete", "/tn", TASK_NAME, "/f"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            if res.returncode == 0:
+                self.append_log(f"[SCHEDULE] Removed task '{TASK_NAME}'.\n")
+                self.refresh_schedule_status()
+                messagebox.showinfo("Schedule Removed", f"Task '{TASK_NAME}' has been disabled and removed.")
+            else:
+                self.refresh_schedule_status()
+                messagebox.showinfo("Not Found", f"Task '{TASK_NAME}' was not scheduled.")
+        except Exception as e:
+            messagebox.showerror("Error", str(e))
+
     # ---------------- PRESETS & HELPERS ----------------
     def on_ai_preset_change(self, _event=None):
         provider = self.ai_provider_combo.get()
@@ -558,7 +803,6 @@ class OpenJobAgentGUI:
         try:
             self.process = subprocess.Popen(
                 cmd,
-
                 cwd=BASE_DIR,
                 env=env,
                 stdout=subprocess.PIPE,
