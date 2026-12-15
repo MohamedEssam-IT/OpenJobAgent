@@ -1,19 +1,10 @@
-﻿# User secrets & local configuration
-config.json
-*.pdf
-*.csv
-agent_log.txt
-
-# Browser session data
-linkedin_profile/
-
-# Python & PyInstaller artifacts
+﻿.venv/
 __pycache__/
-*.pyc
 build/
 dist/
 *.spec
-.venv/
-venv/
-
-.venv/
+*.exe
+config.json
+sent_emails.csv
+seen_posts.csv
+linkedin_profile/
